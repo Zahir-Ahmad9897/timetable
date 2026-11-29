@@ -30,7 +30,13 @@ export interface Session {
   preferenceSatisfied: boolean | null;
 }
 
-export interface GenerationResult { seed: number; generatedAt: string; attempts: number; sessions: Session[]; warnings: string[]; departmentIds?: Id[]; arrangementSignature?: string }
+/** Why a generation request did not produce a saved draft (SRS FR-GEN-09). */
+export type GenerationCause = 'data' | 'capacity' | 'search-exhausted' | 'quota' | 'connectivity';
+
+/** Progress event emitted while the bounded search runs (SRS FR-GEN-08). */
+export interface GenerationProgress { attempt: number; attempts: number; elapsedMillis: number; budgetMillis: number; nodes: number }
+
+export interface GenerationResult { seed: number; generatedAt: string; attempts: number; sessions: Session[]; warnings: string[]; departmentIds?: Id[]; arrangementSignature?: string; searchMillis?: number }
 export interface Workspace {
   schemaVersion: 1;
   institutionName: string;
@@ -48,10 +54,11 @@ export interface Workspace {
   sourceInfo?: SourceInfo;
 }
 
-export interface Diagnostic { kind: 'department' | 'semester' | 'section' | 'course' | 'teacher' | 'assignment' | 'room' | 'settings' | 'schedule'; message: string; recordId?: Id }
+export interface Diagnostic { kind: 'department' | 'semester' | 'section' | 'course' | 'teacher' | 'assignment' | 'room' | 'settings' | 'schedule'; message: string; recordId?: Id; cause?: GenerationCause }
 
-export const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'] as const;
+export const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'] as const;
 export const createId = (prefix = 'item') => `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 9)}`;
 export const toMinutes = (clock: string) => { const [hour = 0, minute = 0] = clock.split(':').map(Number); return hour * 60 + minute; };
 export const toClock = (minutes: number) => `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
-export const canDepartmentUseRoom = (room: Room, departmentId: Id) => room.departmentId === departmentId || (room.borrowable && (!room.borrowableByDepartmentIds || room.borrowableByDepartmentIds.includes(departmentId)));
+export const canDepartmentUseRoom = (room: Room, departmentId: Id) =>
+  room.departmentId === departmentId || (room.borrowable && room.borrowableByDepartmentIds?.includes(departmentId) === true);

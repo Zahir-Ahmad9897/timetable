@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { sampleWorkspace } from '../defaults';
+import { canDepartmentUseRoom } from '../types';
 import { arrangementSignature, generateTimetable } from '../generator';
-import { validateSessions, validateWorkspace } from '../validation';
+import { restoreWorkspace, validateSessions, validateWorkspace } from '../validation';
 import { sanitizeWorkspace } from '../validation';
 import { uetMardanWorkspace } from '../../data/uetMardan';
 import { migrateOrganizationWorkspace } from '../organizationMigration';
@@ -11,7 +12,8 @@ describe('workspace validation', () => {
   it('accepts the complete sample workspace', () => { assert.deepEqual(validateWorkspace(sampleWorkspace()), []); });
   it('rejects an unauthorized primary cross-department assignment', () => {
     const workspace = sampleWorkspace(); workspace.departments.push({ id: 'dept-ee', code: 'EE', name: 'Electrical Engineering' }); workspace.teachers[0]!.departmentId = 'dept-ee';
-    assert.equal(validateWorkspace(workspace).some((issue) => issue.message.includes('Primary assignments')), true);
+    assert.ok(validateWorkspace(workspace).some((issue) =>
+      issue.kind === 'assignment' && issue.recordId === workspace.assignments[0]!.id));
   });
   it('rejects an invalid break window', () => { const workspace = sampleWorkspace(); workspace.daySettings.breakStart = '17:00'; assert.equal(validateWorkspace(workspace).some((issue) => issue.kind === 'settings'), true); });
   it('round-trips an incomplete editing workspace', () => { const workspace = sampleWorkspace(); workspace.assignments = []; assert.deepEqual(sanitizeWorkspace(JSON.parse(JSON.stringify(workspace))), workspace); });
@@ -51,6 +53,60 @@ describe('bundled UET Mardan organization data', () => {
 });
 
 describe('offline generation and independent validation', () => {
+  it('rejects a stored draft relabeled with another semester', async () => {
+    const workspace = sampleWorkspace();
+    const { result } = await generateTimetable(workspace, { seed: 3 });
+    assert.ok(result);
+    workspace.semesters.push({ ...workspace.semesters[0]!, id: 'other-term' });
+    result.sessions[0]!.semesterId = 'other-term';
+    assert.ok(validateSessions(workspace, result.sessions).some(issue => issue.message.includes('no longer matches')));
+  });
+  it('reports a bounded search failure without claiming a resource shortage', async () => {
+    const outcome = await generateTimetable(sampleWorkspace(), { attempts: 1, maxNodes: 1, seed: 3 });
+    assert.equal(outcome.result, null);
+    assert.equal(outcome.diagnostics[0]?.cause, 'search-exhausted');
+  });
+  it('honors the higher-priority teacher for the only morning lab regardless of task order', async () => {
+    const workspace = sampleWorkspace();
+    workspace.daySettings = { dayStart: '08:00', dayEnd: '15:00', breakStart: '11:00', breakDurationMinutes: 60 };
+    workspace.semesters[0]!.activeWeekdays = [6];
+    workspace.rooms = workspace.rooms.filter((room) => room.type === 'lab');
+    workspace.courses = workspace.courses.map((course) => ({ ...course, type: 'lab', sessionHours: 3, sessionsPerWeek: 1 }));
+    workspace.teachers = workspace.teachers.map((teacher, i) => ({ ...teacher, preferredStart: '08:00',
+      preferredEnd: '11:00', preferencePriority: i ? 'low' : 'high' }));
+    for (const assignments of [workspace.assignments, [...workspace.assignments].reverse()]) {
+      for (let seed = 1; seed <= 20; seed++) {
+        const outcome = await generateTimetable({ ...workspace, assignments }, { seed });
+        assert.ok(outcome.result);
+        const morning = outcome.result.sessions.find((slot) => slot.startMinutes === 480);
+        assert.equal(morning?.teacherId, workspace.teachers[0]!.id);
+        assert.equal(morning?.day, 6);
+      }
+    }
+  });
+  it('requires an explicit borrower for a foreign room and preserves home access', () => {
+    const room = { ...sampleWorkspace().rooms[0]!, borrowable: true };
+    assert.ok(canDepartmentUseRoom(room, room.departmentId));
+    assert.equal(canDepartmentUseRoom(room, 'dept-b'), false);
+    assert.equal(canDepartmentUseRoom({ ...room, borrowableByDepartmentIds: [] }, 'dept-b'), false);
+    assert.ok(canDepartmentUseRoom({ ...room, borrowableByDepartmentIds: ['dept-b'] }, 'dept-b'));
+  });
+  it('keeps a saved catalog when a legacy draft loses access to a foreign room', async () => {
+    const workspace = sampleWorkspace();
+    workspace.departments.push({ id: 'dept-ee', code: 'EE', name: 'Electrical Engineering' });
+    const lab = workspace.rooms.find((room) => room.type === 'lab')!;
+    lab.departmentId = 'dept-ee';
+    lab.borrowable = true;
+    lab.borrowableByDepartmentIds = [workspace.departments[0]!.id];
+    const outcome = await generateTimetable(workspace, { seed: 42 });
+    assert.ok(outcome.result);
+    workspace.generation = outcome.result;
+    delete lab.borrowableByDepartmentIds;
+    const restored = restoreWorkspace(workspace);
+    assert.equal(restored.workspace.generation, null);
+    assert.deepEqual(restored.workspace.rooms, workspace.rooms);
+    assert.equal(restored.notices.length, 1);
+  });
   it('generates every required sample session with no hard violations', async () => {
     const workspace = sampleWorkspace(); const outcome = await generateTimetable(workspace, { attempts: 2, maxNodes: 10_000, seed: 42 }); assert.deepEqual(outcome.diagnostics, []); assert.notEqual(outcome.result, null); assert.equal(outcome.result!.sessions.length, 3); assert.deepEqual(validateSessions(workspace, outcome.result!.sessions), []);
   });

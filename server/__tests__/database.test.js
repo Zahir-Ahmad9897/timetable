@@ -16,6 +16,7 @@ test('SQLite worker persistence, encryption-at-rest, and backups', async (t) => 
     databaseFile: dbFile,
     encryptionKey,
   });
+  assert.equal(await database.ready(), true);
 
   t.after(async () => {
     await database.close();

@@ -31,7 +31,7 @@ export default function AcademicImportScreen() {
     if (!draft?.workspace || blocking.length) return;
     const quotaError = firstWorkspaceQuotaViolation(draft.workspace, currentPlan.quotas);
     if (quotaError) { notify(quotaError, 'error'); return; }
-    confirmDestructive('Replace the Manual workspace?', 'A recovery snapshot will be created. The UET Mardan workspace stays separate, and any generated Manual draft will be invalidated.', 'Import and replace', () => {
+    confirmDestructive('Replace the Manual workspace?', 'A recovery snapshot will be created. Saved institution workspaces stay separate, and any generated Manual draft will be invalidated.', 'Import and replace', () => {
       void (async () => {
         setBusy('import');
         try {

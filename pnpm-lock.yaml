@@ -214,9 +214,6 @@ importers:
       expo-status-bar:
         specifier: ~3.0.9
         version: 3.0.9(react-native@0.81.5(@babel/core@7.29.7(supports-color@8.1.1))(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))(react@19.1.0)
-      jsonwebtoken:
-        specifier: ^9.0.3
-        version: 9.0.3
       react:
         specifier: 19.1.0
         version: 19.1.0
@@ -244,9 +241,6 @@ importers:
       react-native-worklets:
         specifier: 0.5.1
         version: 0.5.1(@babel/core@7.29.7(supports-color@8.1.1))(react-native@0.81.5(@babel/core@7.29.7(supports-color@8.1.1))(@types/react@19.1.17)(react@19.1.0)(supports-color@8.1.1))(react@19.1.0)(supports-color@8.1.1)
-      stripe:
-        specifier: 23.0.0
-        version: 23.0.0(@types/node@24.19.2)
       xlsx-js-style:
         specifier: ^1.2.0
         version: 1.2.0
@@ -266,6 +260,15 @@ importers:
       typescript:
         specifier: ~5.9.2
         version: 5.9.3
+
+  server:
+    dependencies:
+      jsonwebtoken:
+        specifier: ^9.0.3
+        version: 9.0.3
+      stripe:
+        specifier: 23.0.0
+        version: 23.0.0(@types/node@24.19.2)
 
 packages:
 

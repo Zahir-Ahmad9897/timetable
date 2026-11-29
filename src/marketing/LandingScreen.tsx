@@ -6,6 +6,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuth } from '../auth';
 import { colors, radius, space, type } from '../theme';
 import { PublicHeader } from './PublicHeader';
+import { InstitutionPortalButton } from '../components/InstitutionPortalButton';
 
 const features = [
   { icon: 'sparkles-outline' as const, title: 'Smart generation', detail: 'Build complete weekly schedules while checking teacher, room, capacity, break, and course constraints.' },
@@ -44,6 +45,7 @@ export function LandingScreen() {
             <Text accessibilityRole="header" style={[styles.heroTitle, desktop && styles.heroTitleDesktop]}>Build conflict-free timetables in minutes.</Text>
             <Text style={styles.heroDetail}>A complete scheduling workspace for universities, departments, and educators. Add your academic data, generate a validated timetable, and export it from web or mobile.</Text>
             <View style={styles.heroActions}>
+              <InstitutionPortalButton />
               <Pressable onPress={goToApp} style={styles.primaryCta}>
                 <Text style={styles.primaryCtaText}>{isAuthenticated ? 'Open your workspace' : 'Start free'}</Text>
                 <Ionicons name="arrow-forward" size={18} color="#FFFFFF" />

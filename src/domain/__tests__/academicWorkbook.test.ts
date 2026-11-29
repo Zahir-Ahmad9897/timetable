@@ -42,6 +42,20 @@ describe('academic Excel import', () => {
     assert.ok(draft.issues.some((entry) => entry.sheet === 'Rooms' && entry.field === 'Sheet'));
   });
 
+  it('imports weekend teaching and a two-hour lab and flags unknown weekdays', () => {
+    const book = populatedWorkbook();
+    XLSX.utils.sheet_add_aoa(book.Sheets.Semesters!, [['Saturday,7']], { origin: 'D2' });
+    XLSX.utils.sheet_add_aoa(book.Sheets.Courses!, [[2, 1, 'lab']], { origin: 'E2' });
+    XLSX.utils.sheet_add_aoa(book.Sheets.Rooms!, [['lab']], { origin: 'D2' });
+    const data = XLSX.write(book, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer;
+    const draft = parseAcademicWorkbook(data, 'weekend.xlsx');
+    assert.deepEqual(draft.issues, []);
+    assert.deepEqual(draft.workspace?.semesters[0]?.activeWeekdays, [6, 7]);
+    assert.equal(draft.workspace?.courses[0]?.sessionHours, 2);
+    const invalid = updateAcademicCell(draft, 'Semesters', 2, 'Active Weekdays', 'Saturday,unknown');
+    assert.ok(invalid.issues.some((issue) => issue.field === 'Active Weekdays'));
+  });
+
   it('keeps precise locations and revalidates corrections', () => {
     const book = populatedWorkbook();
     XLSX.utils.sheet_add_aoa(book.Sheets.Assignments!, [['CSE', 1, '', 'MISSING', 'AYESHA', 'primary']], { origin: 'A2' });

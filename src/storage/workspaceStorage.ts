@@ -3,15 +3,20 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import { emptyWorkspace } from '../domain/defaults';
 import { DataSource, Workspace } from '../domain/types';
-import { sanitizeWorkspace } from '../domain/validation';
+import { restoreWorkspace, sanitizeWorkspace } from '../domain/validation';
 import { migrateOrganizationWorkspace } from '../domain/organizationMigration';
 
 const safeOwner = (ownerKey: string) => ownerKey.replace(/[^a-zA-Z0-9_-]/g, '_');
 const workspaceUri = (source: DataSource, ownerKey: string) => { if (!FileSystem.documentDirectory) throw new Error('Private device storage is unavailable on this platform.'); return `${FileSystem.documentDirectory}iridai-timetable-${safeOwner(ownerKey)}-${source}.json`; };
 const modeUri = (ownerKey: string) => { if (!FileSystem.documentDirectory) throw new Error('Private device storage is unavailable on this platform.'); return `${FileSystem.documentDirectory}iridai-timetable-${safeOwner(ownerKey)}-mode.json`; };
 
-export async function loadWorkspace(source: DataSource, fallback = emptyWorkspace, ownerKey: string): Promise<Workspace> {
-  try { const target = workspaceUri(source, ownerKey); const backup = `${target}.backup`; const info = await FileSystem.getInfoAsync(target); const backupInfo = await FileSystem.getInfoAsync(backup); const stored = info.exists ? target : backupInfo.exists ? backup : null; if (!stored) return fallback(); const workspace = sanitizeWorkspace(JSON.parse(await FileSystem.readAsStringAsync(stored))); if (source !== 'organization') return workspace; const migration = migrateOrganizationWorkspace(workspace, fallback()); return migration.migrated ? saveWorkspace(migration.workspace, source, ownerKey) : migration.workspace; }
+export async function hasOrganizationWorkspace(ownerKey: string): Promise<boolean> {
+  const target = workspaceUri('organization', ownerKey);
+  return (await FileSystem.getInfoAsync(target)).exists || (await FileSystem.getInfoAsync(`${target}.backup`)).exists;
+}
+
+export async function loadWorkspace(source: DataSource, fallback = emptyWorkspace, ownerKey: string, onNotice?: (notice: string) => void): Promise<Workspace> {
+  try { const target = workspaceUri(source, ownerKey); const backup = `${target}.backup`; const info = await FileSystem.getInfoAsync(target); const backupInfo = await FileSystem.getInfoAsync(backup); const stored = info.exists ? target : backupInfo.exists ? backup : null; if (!stored) return fallback(); const restored = restoreWorkspace(JSON.parse(await FileSystem.readAsStringAsync(stored))); restored.notices.forEach((notice) => onNotice?.(notice)); const { workspace } = restored; if (source !== 'organization') return workspace; const migration = migrateOrganizationWorkspace(workspace, fallback()); return migration.migrated ? saveWorkspace(migration.workspace, source, ownerKey) : migration.workspace; }
   catch (error) { if (error instanceof SyntaxError) throw new Error('The saved workspace JSON is damaged. Import a backup or reset the workspace.'); throw error; }
 }
 

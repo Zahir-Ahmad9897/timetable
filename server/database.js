@@ -16,6 +16,7 @@ function createDatabase(options = {}) {
   const pending = new Map();
   let nextId = 1;
   let transactionQueue = Promise.resolve();
+  let unavailable;
 
   worker.on('message', ({ id, result, error }) => {
     const request = pending.get(id);
@@ -24,12 +25,16 @@ function createDatabase(options = {}) {
     if (error) request.reject(new Error(error));
     else request.resolve(result);
   });
-  worker.on('error', (error) => {
+  function failPending(error) {
+    unavailable = error;
     for (const request of pending.values()) request.reject(error);
     pending.clear();
-  });
+  }
+  worker.on('error', failPending);
+  worker.on('exit', () => failPending(new Error('Database worker stopped.')));
 
   function call(operation, payload) {
+    if (unavailable) return Promise.reject(unavailable);
     return new Promise((resolve, reject) => {
       const id = nextId++;
       pending.set(id, { resolve, reject });
@@ -65,7 +70,7 @@ function createDatabase(options = {}) {
     await worker.terminate();
   }
 
-  return { backup, close, databaseFile, read, transaction };
+  return { backup, close, databaseFile, read, ready: () => call('ready'), transaction };
 }
 
 module.exports = { createDatabase };

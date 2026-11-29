@@ -1,13 +1,18 @@
 import { emptyWorkspace } from '../domain/defaults';
 import { migrateOrganizationWorkspace } from '../domain/organizationMigration';
 import { DataSource, Workspace } from '../domain/types';
-import { sanitizeWorkspace } from '../domain/validation';
+import { restoreWorkspace, sanitizeWorkspace } from '../domain/validation';
 
 const STORAGE_PREFIX = 'iridai-timetable';
 const safeOwner = (ownerKey: string) => ownerKey.replace(/[^a-zA-Z0-9_-]/g, '_');
 const modeKey = (ownerKey: string) => `${STORAGE_PREFIX}-${safeOwner(ownerKey)}-mode`;
 const workspaceKey = (source: DataSource, ownerKey: string) => `${STORAGE_PREFIX}-${safeOwner(ownerKey)}-${source}`;
 const backupKey = (source: DataSource, ownerKey: string) => `${workspaceKey(source, ownerKey)}-backup`;
+
+export async function hasOrganizationWorkspace(ownerKey: string): Promise<boolean> {
+  return localStorage.getItem(workspaceKey('organization', ownerKey)) !== null ||
+    localStorage.getItem(backupKey('organization', ownerKey)) !== null;
+}
 
 function download(contents: string, filename: string, type: string): void {
   const url = URL.createObjectURL(new Blob([contents], { type }));
@@ -21,11 +26,12 @@ function download(contents: string, filename: string, type: string): void {
   URL.revokeObjectURL(url);
 }
 
-export async function loadWorkspace(source: DataSource, fallback = emptyWorkspace, ownerKey: string): Promise<Workspace> {
+export async function loadWorkspace(source: DataSource, fallback = emptyWorkspace, ownerKey: string, onNotice?: (notice: string) => void): Promise<Workspace> {
   try {
     const stored = localStorage.getItem(workspaceKey(source, ownerKey)) ?? localStorage.getItem(backupKey(source, ownerKey));
     if (!stored) return fallback();
-    const workspace = sanitizeWorkspace(JSON.parse(stored));
+    const { workspace, notices } = restoreWorkspace(JSON.parse(stored));
+    notices.forEach((notice) => onNotice?.(notice));
     if (source !== 'organization') return workspace;
     const migration = migrateOrganizationWorkspace(workspace, fallback());
     return migration.migrated ? saveWorkspace(migration.workspace, source, ownerKey) : migration.workspace;

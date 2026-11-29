@@ -22,7 +22,7 @@ const { consumeGeneration, getGenerationUsage, resetGenerationUsage } = require(
 const { createDatabase } = require('./server/database');
 const { createRateLimiter } = require('./server/rateLimiter');
 
-const PORT = Number(process.env.PORT) || 3000;
+const PORT = Number(process.env.SERVER_PORT || process.env.PORT) || 3000;
 const DIST = path.resolve(__dirname, 'dist');
 const BASE_PATH = '/timetable';
 const billing = createStripeBilling({ basePath: BASE_PATH });
@@ -154,9 +154,14 @@ async function handleApiRequest(req, res, url) {
     return res.end();
   }
 
-  // Health check
+  if (pathname === '/api/health/live') return sendJson(200, { status: 'alive' });
   if (pathname === '/api/health') {
-    return sendJson(200, { status: 'healthy', uptime: process.uptime() });
+    try {
+      await database.ready();
+      return sendJson(200, { status: 'healthy', uptime: process.uptime() });
+    } catch {
+      return sendJson(503, { status: 'unavailable' });
+    }
   }
 
   return database.transaction(async (db) => {

@@ -47,11 +47,14 @@ jobs:
       - name: Verify hosted authentication API
         env:
           EXPO_PUBLIC_API_URL: ${{ vars.EXPO_PUBLIC_API_URL }}
-        run: test -n "$EXPO_PUBLIC_API_URL" && test "${EXPO_PUBLIC_API_URL#https://}" != "$EXPO_PUBLIC_API_URL"
+        run: |
+          test -n "$EXPO_PUBLIC_API_URL" && test "${EXPO_PUBLIC_API_URL#https://}" != "$EXPO_PUBLIC_API_URL"
+          curl --fail --silent --show-error --max-time 15 "${EXPO_PUBLIC_API_URL%/}/api/health" | jq -e '.status == "healthy"'
 
       - name: Export production web app
         env:
           EXPO_PUBLIC_API_URL: ${{ vars.EXPO_PUBLIC_API_URL }}
+          EXPO_PUBLIC_INSTITUTION_TIMETABLE_URL: ${{ vars.EXPO_PUBLIC_INSTITUTION_TIMETABLE_URL }}
         run: pnpm run build:web
 
       - name: Configure GitHub Pages

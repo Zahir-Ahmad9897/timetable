@@ -23,7 +23,7 @@
                                 ▼
          ┌──────────────────────────────────────────────┐
          │       irid.ai Timetable Web Container        │
-         │  - Multi-stage Node 20 Alpine                │
+         │  - Multi-stage Node 22 Alpine                │
          │  - Unprivileged Non-Root User ('node')       │
          │  - Port 3000 / Static SPA + Healthcheck     │
          └──────────────────────────────────────────────┘
@@ -48,7 +48,13 @@ chmod 600 .env
 | `PORT` | Container internal listening port | `3000` |
 | `APP_BASE_URL` | Public canonical URL | `https://timetable.irid.ai` |
 | `APP_BASE_PATH` | SPA URL prefix | `/timetable` |
-| `AUTH_JWT_SECRET` | 256-bit symmetric secret | High entropy generated via `openssl rand -hex 64` |
+| `AUTH_JWT_SECRET` | JWT signing secret | High entropy generated via `openssl rand -hex 64` |
+| `AUTH_DB_ENCRYPTION_KEY` | Stable database encryption key | Exactly 64 hexadecimal characters |
+| `UET_MARDAN_PASSWORD` | Reserved organization account password | Store only in the deployment secret manager |
+| `EXPO_PUBLIC_INSTITUTION_TIMETABLE_URL` | Optional link to the platform timetable | Set to the university's full HTTPS timetable page. Expo embeds this public URL at build time. |
+
+For GitHub Pages, set the institutional URL as a repository variable if the portal should appear. Pages checks the mobile API's `/api/health` readiness route before publishing. The portal opens the existing platform sign-in and timetable page in the browser. Local previews and their department allowlists are stored in the standalone app.
+| `TRUST_PROXY` | Trust Nginx client-IP headers | `true` when using the provided proxy |
 | `STRIPE_SECRET_KEY` | Stripe live secret key | `sk_live_...` |
 | `STRIPE_WEBHOOK_SECRET` | Stripe live webhook secret | `whsec_...` |
 | `CORS_ALLOWED_ORIGINS` | Permitted origins | `https://timetable.irid.ai` |
@@ -80,7 +86,7 @@ docker-compose logs -f timetable-app
 
 The container includes a native healthcheck:
 ```bash
-wget --no-verbose --tries=1 --spider http://127.0.0.1:3000/ || exit 1
+wget --no-verbose --tries=1 --spider http://127.0.0.1:3000/api/health || exit 1
 ```
 
 ---
@@ -101,7 +107,7 @@ The provided `nginx.conf` sets up:
 
 - [ ] Secrets never committed to Git (verified by hardened `.gitignore`).
 - [ ] Container runs as non-root user (`USER node`).
-- [ ] Docker image contains zero development dependencies.
+- [ ] Docker image contains only the minimal server runtime dependencies (`jsonwebtoken` and `stripe`).
 - [ ] Automated health checks active and reporting healthy.
 - [ ] Rate limits preventing brute-force login attempts (`rateLimiter.js` + Nginx auth zone).
 - [ ] Security audit log rotated with 20MB file caps.

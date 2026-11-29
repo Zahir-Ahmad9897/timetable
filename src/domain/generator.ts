@@ -1,8 +1,9 @@
 import { Diagnostic, GenerationResult, Session, Workspace, canDepartmentUseRoom, createId, toMinutes } from './types';
+import { requiredSessions } from './scope';
 import { validateSessions, validateWorkspace } from './validation';
 
 interface Task { id: string; assignmentId: string; courseId: string; semesterId: string; sectionIds: string[]; teacherId: string; durationMinutes: number; occurrence: number }
-interface Candidate { day: number; startMinutes: number; roomId: string; score: number }
+interface Candidate { day: number; startMinutes: number; roomId: string; missesWindow: boolean; score: number }
 export interface GenerationOutcome { result: GenerationResult | null; diagnostics: Diagnostic[] }
 
 const priorityWeight = { low: 1, medium: 4, high: 12, maximum: 30 };
@@ -18,32 +19,27 @@ export function arrangementSignature(sessions: Session[]): string {
 }
 
 function buildTasks(workspace: Workspace, departmentIds: string[]): Task[] {
-  return workspace.assignments.filter((assignment) => { const semester = workspace.semesters.find((item) => item.id === assignment.semesterId); return Boolean(semester && departmentIds.includes(semester.departmentId)); }).flatMap((assignment) => {
-    const course = workspace.courses.find((item) => item.id === assignment.courseId);
-    if (!course) return [];
-    const sections = assignment.sectionId ? [assignment.sectionId] : workspace.sections.filter((item) => item.semesterId === assignment.semesterId).map((item) => item.id);
-    return sections.flatMap((sectionId) => Array.from({ length: course.sessionsPerWeek }, (_, occurrence) => ({ id: `${assignment.id}:${sectionId}:${occurrence}`, assignmentId: assignment.id, courseId: course.id, semesterId: assignment.semesterId, sectionIds: [sectionId], teacherId: assignment.teacherId, durationMinutes: course.sessionHours * 60, occurrence })));
-  });
+  return requiredSessions(workspace, departmentIds).map(({ assignmentId, sectionId, courseId, semesterId, teacherId, durationMinutes, occurrence }) => ({
+    id: `${assignmentId}:${sectionId}:${occurrence}`,
+    assignmentId, courseId, semesterId, teacherId, durationMinutes, occurrence, sectionIds: [sectionId],
+  }));
 }
 
-function diagnosticForUnplaced(workspace: Workspace, task: Task): Diagnostic[] {
-  const course = workspace.courses.find((item) => item.id === task.courseId); const semester = workspace.semesters.find((item) => item.id === task.semesterId); const section = workspace.sections.find((item) => item.id === task.sectionIds[0]);
-  const rooms = workspace.rooms.filter((room) => room.type === course?.type && room.capacity >= (section?.studentCount || 0) && Boolean(semester && canDepartmentUseRoom(room, semester.departmentId)));
-  if (!rooms.length) return [{ kind: 'room', recordId: course?.id, message: `${course?.code || 'Course'} has no compatible room with enough seats and borrowing permission.` }];
-  return [
-    { kind: 'schedule', recordId: course?.id, message: `${course?.code || 'Course'} could not fit without a teacher, section, or room collision.` },
-    { kind: 'semester', recordId: semester?.id, message: 'Add active weekdays or extend the teaching window.' },
-    { kind: 'teacher', recordId: task.teacherId, message: 'Reduce this teacher’s load or increase the daily limit.' },
-  ];
-}
-
-function attemptGeneration(workspace: Workspace, departmentIds: string[], seed: number, maxNodes: number): { sessions: Session[] | null; failedTask?: Task } {
-  const random = seededRandom(seed); const tasks = buildTasks(workspace, departmentIds);
-  const roomCandidates = (task: Task) => {
+function indexEligibleRooms(workspace: Workspace, tasks: Task[]) {
+  return new Map(tasks.map((task) => {
     const course = workspace.courses.find((item) => item.id === task.courseId)!; const semester = workspace.semesters.find((item) => item.id === task.semesterId)!; const sectionSize = task.sectionIds.reduce((sum, id) => sum + (workspace.sections.find((item) => item.id === id)?.studentCount || 0), 0);
-    return workspace.rooms.filter((room) => room.type === course.type && room.capacity >= sectionSize && canDepartmentUseRoom(room, semester.departmentId));
-  };
-  const constrained = shuffle(tasks, random).sort((a, b) => roomCandidates(a).length - roomCandidates(b).length || b.durationMinutes - a.durationMinutes);
+    return [task, workspace.rooms.filter((room) => room.type === course.type && room.capacity >= sectionSize && canDepartmentUseRoom(room, semester.departmentId))] as const;
+  }));
+}
+
+function attemptGeneration(workspace: Workspace, tasks: Task[], rooms: ReturnType<typeof indexEligibleRooms>, seed: number, maxNodes: number): { sessions: Session[] | null; failedTask?: Task } {
+  const random = seededRandom(seed);
+  const ranks = new Map(workspace.teachers.map((teacher) => [
+    teacher.id, teacher.preferredStart && teacher.preferredEnd ? priorityWeight[teacher.preferencePriority] : 0,
+  ]));
+  const constrained = shuffle(tasks, random).sort((a, b) =>
+    ranks.get(b.teacherId)! - ranks.get(a.teacherId)!
+    || rooms.get(a)!.length - rooms.get(b)!.length || b.durationMinutes - a.durationMinutes);
   const sessions: Session[] = []; let nodes = 0; let deepest = 0;
 
   const candidatesFor = (task: Task): Candidate[] => {
@@ -56,16 +52,17 @@ function attemptGeneration(workspace: Workspace, departmentIds: string[], seed: 
         const finish = start + task.durationMinutes; if (finish > dayEnd || (start < breakEnd && finish > breakStart)) continue;
         const teacherDailyMinutes = sessions.filter((item) => item.teacherId === task.teacherId && item.day === day).reduce((sum, item) => sum + item.durationMinutes, 0); if (teacherDailyMinutes + task.durationMinutes > teacher.maxDailyHours * 60) continue;
         const teacherCollision = sessions.some((item) => item.day === day && item.teacherId === task.teacherId && overlaps(start, task.durationMinutes, item)); const sectionCollision = sessions.some((item) => item.day === day && item.sectionIds.some((id) => task.sectionIds.includes(id)) && overlaps(start, task.durationMinutes, item)); if (teacherCollision || sectionCollision) continue;
-        for (const room of roomCandidates(task)) {
+        for (const room of rooms.get(task)!) {
           if (sessions.some((item) => item.day === day && item.roomId === room.id && overlaps(start, task.durationMinutes, item))) continue;
           let score = room.departmentId === semester.departmentId ? 0 : 100;
           const sameSectionDay = previousForSection.filter((item) => item.day === day); if (sameSectionDay.length) { const gap = Math.min(...sameSectionDay.map((item) => Math.min(Math.abs(start - (item.startMinutes + item.durationMinutes)), Math.abs(item.startMinutes - finish)))); score += Math.max(0, gap - 60) * 2 - 25; } else score += 15;
-          if (teacher.preferredStart && teacher.preferredEnd && (start < toMinutes(teacher.preferredStart) || finish > toMinutes(teacher.preferredEnd))) score += priorityWeight[teacher.preferencePriority] * 10;
-          score += random() * 35; candidates.push({ day, startMinutes: start, roomId: room.id, score });
+          const missesWindow = Boolean(teacher.preferredStart && teacher.preferredEnd &&
+            (start < toMinutes(teacher.preferredStart) || finish > toMinutes(teacher.preferredEnd)));
+          score += random() * 35; candidates.push({ day, startMinutes: start, roomId: room.id, missesWindow, score });
         }
       }
     }
-    return candidates.sort((a, b) => a.score - b.score).slice(0, 80);
+    return candidates.sort((a, b) => Number(a.missesWindow) - Number(b.missesWindow) || a.score - b.score).slice(0, 80);
   };
 
   const search = (index: number): boolean => {
@@ -83,11 +80,19 @@ function attemptGeneration(workspace: Workspace, departmentIds: string[], seed: 
 
 export async function generateTimetable(workspace: Workspace, options: { attempts?: number; maxNodes?: number; seed?: number; departmentIds?: string[]; excludedSignatures?: string[]; onProgress?: (attempt: number, total: number) => void } = {}): Promise<GenerationOutcome> {
   const workspaceIssues = validateWorkspace(workspace); if (workspaceIssues.length) return { result: null, diagnostics: workspaceIssues };
-  const departmentIds = options.departmentIds?.length ? [...new Set(options.departmentIds)] : workspace.departments.map((item) => item.id); if (departmentIds.some((id) => !workspace.departments.some((item) => item.id === id))) return { result: null, diagnostics: [{ kind: 'department', message: 'Generation includes an unknown department.' }] };
+  const departmentIds = options.departmentIds ? [...new Set(options.departmentIds)] : workspace.departments.map((item) => item.id); if (departmentIds.some((id) => !workspace.departments.some((item) => item.id === id))) return { result: null, diagnostics: [{ kind: 'department', message: 'Generation includes an unknown department.' }] };
+  const tasks = buildTasks(workspace, departmentIds);
+  if (!tasks.length) return { result: null, diagnostics: [{ kind: 'schedule', message: 'Select a department with assignments in an active semester.' }] };
   const excludedSignatures = new Set(options.excludedSignatures || []); const attempts = options.attempts || (excludedSignatures.size ? 24 : 8); const maxNodes = options.maxNodes || 120_000; const baseSeed = options.seed ?? Math.floor(Math.random() * 0x7fffffff); let lastFailed: Task | undefined; let duplicateResults = 0;
+  const rooms = indexEligibleRooms(workspace, tasks);
+  const noRoom = tasks.find((task) => !rooms.get(task)!.length);
+  if (noRoom) {
+    const course = workspace.courses.find((item) => item.id === noRoom.courseId)!;
+    return { result: null, diagnostics: [{ kind: 'room', cause: 'capacity', recordId: course.id, message: `${course.code} needs a ${course.type} with enough seats that this department owns or may borrow.` }] };
+  }
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     options.onProgress?.(attempt, attempts); await new Promise<void>((resolve) => setTimeout(resolve, 0));
-    const generated = attemptGeneration(workspace, departmentIds, baseSeed + attempt - 1, maxNodes); lastFailed = generated.failedTask;
+    const generated = attemptGeneration(workspace, tasks, rooms, baseSeed + attempt - 1, maxNodes); lastFailed = generated.failedTask;
     if (!generated.sessions) continue;
     const hardIssues = validateSessions(workspace, generated.sessions, departmentIds); if (hardIssues.length) continue;
     const signature = arrangementSignature(generated.sessions); if (excludedSignatures.has(signature)) { duplicateResults += 1; continue; }
@@ -95,5 +100,5 @@ export async function generateTimetable(workspace: Workspace, options: { attempt
     return { result: { seed: baseSeed + attempt - 1, generatedAt: new Date().toISOString(), attempts: attempt, sessions: generated.sessions, warnings, departmentIds, arrangementSignature: signature }, diagnostics: [] };
   }
   if (duplicateResults) return { result: null, diagnostics: [{ kind: 'schedule', message: `No unseen arrangement was found after ${attempts} attempts; ${duplicateResults} valid result(s) matched arrangements already generated. Your current draft was kept.` }] };
-  return { result: null, diagnostics: lastFailed ? diagnosticForUnplaced(workspace, lastFailed) : [{ kind: 'schedule', message: 'No complete timetable could be generated within the bounded search limit.' }] };
+  return { result: null, diagnostics: [{ kind: 'schedule', cause: 'search-exhausted', recordId: lastFailed?.courseId, message: 'The offline search ended without finding a complete draft. This does not prove the timetable is impossible. Retry or narrow the department selection.' }] };
 }

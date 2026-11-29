@@ -1,8 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { emptyWorkspace, sampleWorkspace } from '../domain/defaults';
-import { uetMardanWorkspace } from '../data/uetMardan';
 import { DataSource, Workspace } from '../domain/types';
-import { exportWorkspace, importWorkspace, loadWorkspace, saveWorkspace } from '../storage/workspaceStorage';
+import { exportWorkspace, importWorkspace, loadWorkspace, saveWorkspace, hasOrganizationWorkspace } from '../storage/workspaceStorage';
 import { confirmDestructive } from '../platform/confirm';
 import { useNotifications } from './NotificationProvider';
 import { useAuth } from '../auth';
@@ -20,7 +19,7 @@ export interface WorkspaceState {
   canUndo: boolean;
   update: (recipe: (current: Workspace) => Workspace, description?: string) => void;
   undo: () => void;
-  save: (value?: Workspace) => Promise<void>;
+  save: (value?: Workspace) => Promise<boolean>;
   reload: () => Promise<void>;
   importJson: () => Promise<void>;
   exportJson: () => Promise<void>;
@@ -37,7 +36,6 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const { user, isLoading: authLoading } = useAuth();
   const { currentPlan } = useSubscription();
   const ownerKey = user?.id;
-  const assignedSource: DataSource = user?.organizationId === 'org_uet_mardan' ? 'organization' : 'manual';
   const [workspace, setWorkspace] = useState(emptyWorkspace);
   const [savedWorkspace, setSavedWorkspace] = useState(emptyWorkspace);
   const [dataSource, setDataSource] = useState<DataSource>('manual');
@@ -57,22 +55,24 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     }
     if (showRefresh) setRefreshing(true);
     try {
-      const source = assignedSource;
-      const fallback = source === 'organization' ? uetMardanWorkspace : () => ({ ...emptyWorkspace(), institutionName: user?.organizationName || 'My Institution' });
-      const loaded = await loadWorkspace(source, fallback, ownerKey);
+      const source = await hasOrganizationWorkspace(ownerKey) ? 'organization' : 'manual';
+      const fallback = () => ({ ...emptyWorkspace(), institutionName: user?.organizationName || 'My Institution' });
+      let notice: string | undefined;
+      const loaded = await loadWorkspace(source, fallback, ownerKey, (message) => { notice = message; });
       setDataSource(source);
       setWorkspace(loaded);
       setSavedWorkspace(loaded);
       setDirty(false);
       previousRef.current = null;
-      if (showRefresh) notify('Local workspace reloaded.', 'success');
+      if (notice) notify(notice, 'info');
+      else if (showRefresh) notify('Local workspace reloaded.', 'success');
     } catch (cause) {
       notify(cause instanceof Error ? cause.message : 'Workspace could not be loaded.', 'error');
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [assignedSource, notify, ownerKey, user?.organizationName]);
+  }, [notify, ownerKey, user?.organizationName]);
 
   useEffect(() => { if (!authLoading) void hydrate(); }, [authLoading, hydrate]);
 
@@ -88,7 +88,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const update = useCallback((recipe: (current: Workspace) => Workspace, description = 'Workspace updated.') => {
     setWorkspace((current) => {
       previousRef.current = current;
-      return { ...recipe(current), sourceInfo: current.sourceInfo || { kind: dataSource, label: dataSource === 'organization' ? 'UET Mardan organization data' : 'Manual data' } };
+      return { ...recipe(current), sourceInfo: current.sourceInfo || { kind: dataSource, label: current.institutionName } };
     });
     setDirty(true);
     notify(description, 'info', 'Undo', undo);
@@ -97,12 +97,12 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const save = useCallback(async (value = workspace) => {
     if (!ownerKey) {
       notify('Sign in before saving a workspace.', 'error');
-      return;
+      return false;
     }
     const quotaError = firstWorkspaceQuotaViolation(value, currentPlan.quotas);
     if (quotaError) {
       notify(quotaError, 'error');
-      return;
+      return false;
     }
     setSaving(true);
     try {
@@ -112,8 +112,10 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       setDirty(false);
       previousRef.current = null;
       notify(`${dataSource === 'organization' ? 'Organization' : 'Manual'} workspace saved on this device.`, 'success');
+      return true;
     } catch (cause) {
       notify(cause instanceof Error ? cause.message : 'Workspace could not be saved.', 'error');
+      return false;
     } finally {
       setSaving(false);
     }
@@ -126,7 +128,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       const quotaError = firstWorkspaceQuotaViolation(imported, currentPlan.quotas);
       if (quotaError) throw new Error(quotaError);
       previousRef.current = workspace;
-      setWorkspace({ ...imported, sourceInfo: { ...(imported.sourceInfo || {}), kind: dataSource, label: dataSource === 'organization' ? 'UET Mardan organization data' : 'Manual data' } });
+      setWorkspace({ ...imported, sourceInfo: { ...(imported.sourceInfo || {}), kind: dataSource, label: imported.institutionName } });
       setDirty(true);
       notify('Workspace imported. Review it, then save.', 'success', 'Undo', undo);
     } catch (cause) {
@@ -149,20 +151,20 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   }, [dataSource, notify]);
 
   const restoreSource = useCallback(() => confirmDestructive(
-    dataSource === 'organization' ? 'Restore bundled UET Mardan data?' : 'Clear manual data?',
+    'Clear this workspace?',
     'This replaces the current local copy. Export first if you need a backup.',
     'Replace',
     () => {
       previousRef.current = workspace;
-      setWorkspace(dataSource === 'organization' ? uetMardanWorkspace() : emptyWorkspace());
+      setWorkspace({ ...emptyWorkspace(), institutionName: workspace.institutionName });
       setDirty(true);
-      notify(dataSource === 'organization' ? 'Bundled data restored. Review assumptions, then save.' : 'Manual workspace cleared.', 'success', 'Undo', undo);
+      notify('Workspace cleared. Save to keep this change.', 'success', 'Undo', undo);
     },
   ), [dataSource, workspace, notify, undo]);
 
   const loadSample = useCallback(() => {
     previousRef.current = workspace;
-    setWorkspace({ ...sampleWorkspace(), sourceInfo: { kind: dataSource, label: dataSource === 'organization' ? 'UET Mardan organization data' : 'Manual data' } });
+    setWorkspace({ ...sampleWorkspace(), institutionName: workspace.institutionName, sourceInfo: { kind: dataSource, label: 'Sample data' } });
     setDirty(true);
     notify('Sample workspace loaded.', 'success', 'Undo', undo);
   }, [workspace, dataSource, notify, undo]);

@@ -10,7 +10,7 @@ import { NotificationProvider } from '../src/state/NotificationProvider';
 import { PreferencesProvider, usePreferences } from '../src/state/PreferencesProvider';
 import { WorkspaceProvider, useWorkspace } from '../src/state/WorkspaceProvider';
 
-import { AuthProvider } from '../src/auth/AuthProvider';
+import { AuthProvider, useAuth } from '../src/auth/AuthProvider';
 import { SubscriptionProvider } from '../src/subscription/SubscriptionProvider';
 
 function Navigator() {
@@ -36,6 +36,13 @@ function Navigator() {
   </>;
 }
 
+function AccountWorkspace() {
+  const { user } = useAuth();
+  return <WorkspaceProvider key={user?.id ?? 'signed-out'}>
+    <AppErrorBoundary><Navigator /></AppErrorBoundary>
+  </WorkspaceProvider>;
+}
+
 export default function RootLayout() {
   return (
     <SafeAreaProvider>
@@ -43,11 +50,7 @@ export default function RootLayout() {
         <SubscriptionProvider>
           <PreferencesProvider>
             <NotificationProvider>
-              <WorkspaceProvider>
-                <AppErrorBoundary>
-                  <Navigator />
-                </AppErrorBoundary>
-              </WorkspaceProvider>
+              <AccountWorkspace />
             </NotificationProvider>
           </PreferencesProvider>
         </SubscriptionProvider>

@@ -106,7 +106,10 @@ function writeSnapshot(snapshot) {
 
 parentPort.on('message', ({ id, operation, payload }) => {
   try {
-    if (operation === 'read') {
+    if (operation === 'ready') {
+      database.prepare('SELECT 1 FROM records LIMIT 1').get();
+      parentPort.postMessage({ id, result: true });
+    } else if (operation === 'read') {
       parentPort.postMessage({ id, result: readSnapshot() });
     } else if (operation === 'write') {
       writeSnapshot(payload);
